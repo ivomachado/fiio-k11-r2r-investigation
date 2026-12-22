@@ -1,0 +1,15 @@
+"use strict";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const crypto = require("node:crypto");
+const f = require("./fiio-flasher.js");
+const raw = fs.readFileSync("M79-I2C-DIAGNOSTIC-OFFLINE-UNVERIFIED.hex");
+assert.equal(crypto.createHash("sha256").update(raw).digest("hex"), f.EXPECTED_SHA256);
+const image = f.parseHex(raw.toString("ascii"));
+assert.equal(image.length, f.IMAGE_LENGTH);
+assert.deepEqual([...f.erasePayload(image.length)], [0, 128, 0, 8, 95, 144, 242, 2, 0]);
+assert.deepEqual([...f.frame(3, image.slice(0, 8)).slice(0, 9)], [3, 16, 180, 0, 32, 225, 129, 0, 8]);
+assert.equal(f.frame(3).length, 63);
+assert.throws(() => f.parseHex(raw.toString("ascii").replace(":020000040800F2", ":020000040800F3")));
+assert.throws(() => f.parseHex(raw.toString("ascii").replace(/:00000001FF\s*$/, "")));
+console.log("HEX, hash, vetores, apagamento e quadros: OK");
