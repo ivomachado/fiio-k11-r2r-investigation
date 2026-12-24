@@ -3,10 +3,10 @@ import IOKit.hid
 import CryptoKit
 
 // macOS IOHID implementation of the FiiO K11 R2R M79 updater protocol.
-// --query is read-only; --flash accepts only the authorized HID-only image.
+// --query is read-only; --flash accepts only the specifically authorized image below.
 let base: UInt32 = 0x08008000
-let size = 194140
-let expectedImageHash = "c4d9e854e020f9651e701d33e510de603f3e04c150ecdd5203f8aa71f4cdc0dd"
+let size = 194172
+let expectedImageHash = "db94c39396d192dd102b6cd4126d18d38368cd7e139980b30e999575aee5866f"
 
 final class Inbox {
     var reports: [[UInt8]] = []

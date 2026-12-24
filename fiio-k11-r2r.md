@@ -64,6 +64,229 @@ fazem parte do histórico e não substituem este estado.
   durante alguma leitura da EEPROM; o aparelho voltou a funcionar após
   desligar e ligar. A causa e a operação exata não foram confirmadas.
   Suspender novas leituras e gravações até investigar o travamento.
+- Esclarecimento posterior do usuário: o travamento ocorreu aparentemente
+  sozinho, os botões deixaram de responder, mas o áudio continuou funcionando.
+  Não há registro suficiente para relacionar o instante do travamento a um
+  comando específico ou comprovar que ocorreu durante uma leitura.
+- Na investigação com o aparelho travado, o macOS ainda listava o K11 como
+  saída USB padrão e o processo `FiioController` estava aberto. O código-fonte
+  local do controlador agenda uma consulta de estado a cada dois segundos
+  enquanto a saída está ativa; cada ação cria novo transporte, cujo preflight
+  lê oito bytes da EEPROM em `0xA0`, seguido pela leitura de estado do GD32
+  em `0xD6`. Após falha o código interrompe consultas automáticas. Portanto,
+  não se pode assumir ausência de tráfego de leitura enquanto o app estiver
+  aberto. A versão instalada tinha hash diferente do executável em
+  `.build/release`, e seu comportamento não foi comprovado por captura;
+  tampouco há evidência de qual operação, se alguma, causou o travamento.
+  O usuário fechou o app antes de um teste de referência sem consultas.
+  Os símbolos do executável instalado incluem `Model.refresh`,
+  `FiioHID.prepare`, `FiioProtocol.preflight` e `FiioProtocol.readState`;
+  a presença de símbolos, isoladamente, não demonstra a frequência, os bytes
+  enviados ou a execução dessas rotinas durante o incidente.
+- O usuário informou em seguida que, com o app fechado, o aparelho não travou
+  no período observado; a duração não foi registrada. É uma referência útil,
+  mas não uma prova de estabilidade nem de que o app causou o travamento.
+  Os testes offline `test_gd32_i2c_error_irq`,
+  `test_gd32_i2c_nack_experiment` e `test_m79_hid_only_volume` passaram:
+  155 testes contabilizados, inclusive cenários herdados/repetidos. Não
+  simulam os tempos físicos ou todas as ordens possíveis das interrupções.
+- Defeito comprovado offline na proteção da variante HID-only: se o ponteiro
+  de transmissão estiver nulo e ocorrerem 16 interrupções de transmissor sem
+  progresso no cenário modelado, o guarda desabilita `BUFIE`; uma interrupção
+  STOP injetada posteriormente não o reabilita. O teste
+  `test_hid_only_guard_latch.py` caracteriza isso na imagem gerada com as
+  mesmas opções da variante, sem simular entrega real de interrupções.
+  Não se sabe se o ponteiro ficou nulo no aparelho, se o guarda disparou, ou
+  se esse defeito explica o congelamento dos botões. Simplesmente remover o
+  guarda poderia trazer de volta a tempestade de interrupções original;
+  nenhuma correção física ou imagem nova foi validada.
+- Com o app fechado, foi adicionada ao helper a opção `--state-only`, que
+  envia uma única leitura de estado ao GD32 sem o preflight da EEPROM, sem
+  repetição automática. Uma chamada retornou quadro válido
+  `4B 31 01 1C 2D 18 02 50`: PO, volume PO 45, LO SE 24, entrada 2. O
+  resultado confirma apenas essa resposta; o funcionamento dos botões após
+  a chamada foi confirmado pelo usuário. Uma sequência posterior de dez
+  leituras isoladas do GD32, separadas por dois segundos e sem preflight da
+  EEPROM, retornou dez quadros válidos iguais; funcionamento dos botões após
+  essa sequência e estabilidade prolongada ainda aguardam confirmação. O helper
+  confere o descritor mas não verifica qual imagem está instalada.
+- A pedido do usuário, `exercise_fiiocontroller_pattern.py` executou 20
+  ciclos em PO alternando 46 e 45. Cada ciclo usou preflight de leitura da
+  EEPROM antes do comando de volume e antes da leitura do GD32, aguardou
+  150 ms entre comando e consulta e cerca de dois segundos entre ciclos.
+  Todas as respostas e os volumes lidos foram os esperados; terminou em 46.
+  A sequência aproxima o código-fonte do FiioController, mas não reproduz
+  necessariamente o binário instalado ou seu agendamento. O funcionamento
+  dos botões após esse teste foi confirmado pelo usuário.
+- Posteriormente, `exercise_fiiocontroller_poll.py` fez 120 consultas com
+  preflight da EEPROM e leitura do GD32, aproximadamente a cada dois segundos
+  (cerca de quatro minutos), sem comandos de volume. Todas retornaram PO 38;
+  esse resultado não demonstra que o visor e os botões permaneciam ativos,
+  nem reproduz perfeitamente a execução do app instalado.
+- O usuário confirmou que os botões permaneciam funcionais após as 120
+  consultas e abriu o FiioController. Posteriormente pediu uma mudança de
+  volume: o preflight de EEPROM expirou (sequência `0x71`), portanto o
+  helper não enviou o comando de volume. A pedido do usuário o aplicativo
+  foi encerrado e o processo não estava mais presente; uma nova tentativa
+  única teve o mesmo timeout no preflight, novamente sem enviar o comando
+  de volume. Isso não distingue um estado travado do dispositivo de falha
+  no caminho HID/I²C; não há confirmação física contemporânea.
+  O usuário posteriormente confirmou que os botões estavam travados e
+  reiniciou o aparelho. A pedido dele, o próprio FiioController foi aberto
+  novamente, sem executar helpers concorrentes, para observar a reprodução.
+  O usuário relatou novo travamento dos botões com o app aberto; nenhuma
+  consulta dos helpers foi executada em paralelo nessa observação. O app foi
+  aberto às 16:39:19 e estava havia aproximadamente 3h53 em execução quando
+  se colheu amostra de dois segundos; isso não informa quando ocorreu a falha
+  ou por quanto tempo o Mac/aparelho esteve ativo. O macOS ainda enumerava
+  áudio USB como saída padrão. A amostra do processo não mostrou consulta HID
+  ativa naquele instante; é apenas uma amostra, não histórico. Os logs mostram
+  uma notificação de despertar da tela antes da inspeção, sem estabelecer
+  relação causal. O app foi então encerrado sem reiniciar o K11; nenhuma nova
+  consulta foi enviada após esse encerramento.
+- Em 23/12, com o app fechado e a pedido do usuário, foi iniciada bateria de
+  consultas aproximadamente a cada 2 s e comandos de volume/saída com pelo
+  menos 30 s entre ações. Uma primeira execução terminou após 60 leituras
+  por timeout de 120 s do processo, sem erro observado; a saída estava em
+  LO SE. Na execução seguinte, após 86 leituras completas e cinco ações
+  validadas, a consulta seguinte respondeu ao preflight EEPROM `0xA0` com
+  `WTC`, mas a leitura de estado GD32 `0xD6`, sequência `0x72`, expirou.
+  O processo encerrou sem repetir ou enviar comandos de restauração.
+  Último estado válido: LO SE, PO 43, LO SE 39. Não é confirmação de
+  travamento dos controles físicos; a resposta anterior da EEPROM prova
+  apenas aquele preflight, não o estado posterior da ponte ou do barramento.
+  O usuário confirmou em seguida que os botões estavam travados. O visor
+  físico e o áudio nesse momento não foram registrados. A falha ocorreu com
+  o FiioController fechado; portanto o app não é necessário para reproduzi-la.
+  Em teste offline adicional (`test_hid_only_delayed_nack.py`), um AERR entregue
+  ao IRQ de erro depois de mais de dez eventos de carga do transmissor segue
+  o caminho fatal original, apesar de a leitura experimental ter oito bytes.
+  Esses eventos foram injetados manualmente; não há captura mostrando que essa
+  ordem possa ocorrer ou tenha ocorrido no aparelho, e o caminho fatal antes
+  observado exibiu `E 23`. Não confundir essa hipótese com diagnóstico da falha.
+  Outro teste offline (`test_hid_only_irq_order.py`) injeta AERR tratado no
+  IRQ de eventos, STOP e depois um IRQ de erro vazio: a variante encaminha
+  este último ao handler fatal, pois o marcador já foi limpo pelo STOP.
+  Não foi demonstrado que o NVIC entregue essa ordem no aparelho; o teste
+  identifica uma lacuna na máquina de estados, não a causa comprovada.
+  A análise da inicialização original em `0x08016d84` mostra chamadas à
+  rotina de configuração NVIC para IRQ 33 com argumentos `(33,1,0)` e
+  IRQ 34 com `(34,2,0)`. A interpretação exata da prioridade/preempção no
+  instante da falha depende do agrupamento e de alterações posteriores não
+  verificadas. No modelo, 32 eventos TBE adicionais durante transmissão
+  fazem o contador ultrapassar dez sem disparar o guarda projetado para
+  modo ocioso; o teste passa, mas não prova que o periférico físico possa
+  gerar tal sequência nem que exista tempestade de interrupções no K11.
+  Evidências estáticas: `rea-i2c-irq-priority-evidence.json`.
+  Revisão adicional da inicialização original `0x080110a0` mostra chamada
+  para configurar AIRCR em `0x300` antes da inicialização do I²C1; para esse
+  agrupamento, a rotina NVIC gera prioridades `0x10` para IRQ 33 (eventos)
+  e `0x20` para IRQ 34 (erro). Isso dá precedência ao IRQ de eventos, se
+  essa configuração continuar vigente; não é evidência de reentrada ou
+  das flags no travamento. A busca de referências está sujeita às lacunas
+  do Ghidra. Evidências: `rea-nvic-startup-evidence.json`.
+  No caminho ideal modelado de 500 leituras, AERR no IRQ de eventos seguido
+  de STOP retorna os quatro bytes de estado do driver ao mesmo valor a cada
+  ciclo. Isso não descarta acúmulo em outros recursos, outras sequências,
+  comportamento real do periférico ou corrupção em outros pontos.
+- **Hipótese de starvation por STOP pendente:** executando a imagem
+  HID-only em Unicorn, depois de armar e transmitir o estado, vinte entradas
+  artificiais do IRQ de eventos com `STOP` e sem `AERR` não executam a
+  sequência de limpeza de STOP; endereço permanece 1, modo transmissor 0,
+  marcador `0xa6` e interrupções habilitadas. Um modelo adicional injeta cem
+  entradas iguais e depois fornece `AERR|STOP` ao IRQ de eventos; nesse caso
+  ele próprio processa AERR e retorna ao estado ocioso. Assim, a prioridade
+  maior do IRQ de eventos **não demonstra starvation permanente**: basta que
+  AERR se torne visível para que esse caminho o trate. A hipótese dependeria
+  de STOP permanecer pendente sem AERR visível ou de outra condição ainda não
+  demonstrada. Não foi observado que STOP sozinho ocorra ou permaneça
+  pendente após leitura real.
+  Contraprova importante: no mesmo modelo, quando `STOP|AERR|TBE` aparecem
+  juntos no IRQ de eventos, o handler limpa STOP e retorna ao estado ocioso.
+  O [manual GD32F30x rev. 3.5](https://download.gigadevice.com/User_Manual/GD32F30x_User_Manual_Rev3.5.pdf),
+  §§18.3.7 e 18.4, descreve AERR na conclusão da transmissão, STPDET em modo
+  escravo e a sequência de limpeza de STOP. O diagrama de transmissão não
+  estabelece a ordem fina das flags observada pelo CPU deste aparelho. Logo,
+  essa é uma hipótese testada offline, não a causa estabelecida.
+  O caminho fatal chama `0x0800f814` para mostrar o texto, mas essa função
+  não desenha se `0x200003f0` já for diferente de zero. No handler fatal,
+  essa mesma flag é ajustada depois da tentativa de exibição. Portanto, um
+  visor com volume normal não exclui absolutamente o caminho fatal; não há
+  observação da flag no incidente nem evidência de que estivesse ativa.
+  Evidências: `rea-fatal-display-evidence.json`.
+- **Candidato offline para IRQ de erro já pendente:** a variante
+  `M79-HID-ONLY-LATE-IRQ-OFFLINE-UNVERIFIED.hex` modifica apenas o caminho de
+  status na imagem HID-only. Quando o IRQ de eventos trata `AERR|STOP` e o
+  bit de pendência do IRQ 34 em `NVIC_ISPR1` (`0xE000E204`, bit 2) já está
+  ativo, deixa o marcador `0xa8`; um IRQ de erro posterior com `STAT0` sem
+  nenhum erro consome esse marcador e retorna uma vez. Se houver qualquer
+  erro presente, ou pendência sem marcador, segue o handler fatal original.
+  Arquivo com 194.172 bytes em `0x08008000`–`0x0803767B`; SHA-256 do HEX
+  `243c4b547e103d850112f25dc9886b85098e3570a897ba64a02b36a643a9eefd`,
+  binário `db94c39396d192dd102b6cd4126d18d38368cd7e139980b30e999575aee5866f`.
+  Testes de geração: 86 do núcleo e 55 da suíte incluindo cenários novos,
+  todos passaram; `test_original_hid_only_binary_is_unchanged` confirma que
+  a imagem enviada anteriormente permanece com hash `c4d9e854…`.
+  `test_hid_only_late_irq_experiment.py` passa a permitir `NVIC_ISPR1`
+  simulado e cobre erro pendente vazio, ausência de pendência, BERR,
+  recuperação da leitura seguinte e regressões de volume/controles.
+  **Limites:** o bit de pendência e os registradores são injetados; não é
+  modelo de NVIC, temporização ou I²C físico. A hipótese ainda não foi
+  observada no aparelho. O defeito do guarda que desliga `BUFIE` continua na
+  imagem e não é corrigido por esse delta.
+  **Gravação:** após autorização explícita para essa imagem, o binário foi
+  decodificado do HEX (mesmo SHA-256) e gravado pelo `fiio-iap.swift`, cuja
+  whitelist foi ajustada para 194.172 bytes e hash `db94c393…`. O bootloader
+  `28e9:028b` confirmou endereço mínimo `0x08008000`, relatórios 64/17 e 95
+  páginas; apagamento respondeu `02 01` e envio completo `02 02`, sem leitura
+  independente. Reinício e validação física pendentes.
+  **Primeiro teste físico pós-gravação:** após reinício, com o FiioController
+  fechado, a bateria só de leituras completou 1.180 consultas válidas a PO 30,
+  aproximadamente 2 s entre consultas, e parou na 1.181ª com
+  `invalid-status-frame`: houve resposta com sequência `0x72` e oito bytes, mas
+  o conteúdo não passou na validação de assinatura/checksum/faixas. O helper
+  não imprimia os bytes inválidos nesse modo; agora inclui o quadro na
+  mensagem de erro e o teste parou na 874ª com os oito bytes
+  `57 57 57 57 57 57 57 57`. O valor `0x57` coincide com o caractere `W` do
+  cabeçalho `WTC` da EEPROM, mas não foi estabelecido se os bytes vieram do
+  buffer da leitura anterior ou de outro estado. O usuário confirmou que os
+  botões continuavam respondendo após essa segunda parada.
+  **Execução longa posterior:** com o app fechado, nova bateria de leituras a
+  ~2 s rodou de 20:57:44 a 23:11:20 (2h13m36s), completando 3.999 leituras
+  válidas sem timeout nem quadro malformado; foi encerrada pelo usuário por
+  SIGTERM. O estado reportado variou durante o teste (PO 33/35/32/34/35,
+  depois LO SE 20), compatível com alterações externas, não com comandos do
+  script. O script não detecta travamento físico se as respostas HID
+  continuarem chegando; a confirmação física foi do usuário nos pontos
+  intermediários. Esse resultado é evidência encorajadora para a hipótese do
+  IRQ atrasado, mas não prova ausência futura do problema nem substitui uma
+  caracterização completa do periférico I²C físico.
+- Após reinício e com o FiioController fechado, foi executado teste somente
+  de leitura a cada dois segundos, sem comandos de volume/saída: 70 consultas
+  completas retornaram LO SE 36; a 71ª expirou no GD32, sequência `0x72`.
+  O preflight EEPROM `0x71` teve sucesso nessa mesma consulta, conforme o
+  fluxo do helper, embora o modo `--active-only` não imprima o quadro bruto.
+  O teste terminou sem repetição. Isso mostra que comandos remotos de volume
+  ou saída não são necessários para reproduzir o timeout; não exclui ações
+  físicas ou outras atividades internas e ainda requer confirmação do estado
+  dos botões.
+- Um teste posterior limitado completou 70 leituras; o usuário confirmou
+  os botões funcionais. Na sequência contínua seguinte, 304 leituras passaram
+  e a 305ª expirou no GD32 após preflight EEPROM bem-sucedido. O script não
+  enviou comandos de volume ou saída, mas o volume reportado mudou durante
+  o teste (38 → 32 → 27 → 24 → 25); a origem das alterações é desconhecida.
+  Logo não se pode classificar esta execução como sem mudanças físicas ou
+  externas de volume, e o estado dos botões após a falha está pendente.
+  Após o segundo timeout, sem novos relatórios HID, o macOS ainda listava
+  o K11 como dispositivo de áudio USB padrão a 48 kHz e o registro USB como
+  ativo; isso não comprova reprodução audível nem funcionamento dos botões.
+  O log do app registra uma notificação de suspensão da tela às 16:13:51
+  e seu encerramento às 16:22:27, mas não registra as transações nem o
+  instante da falha; não se pode inferir causalidade.
+- Reanálise offline do handler original `0x08016FD4` foi exportada em
+  `rea-i2c-handler-evidence.json`. Em modo transmissor ele avança o índice
+  de transmissão em eventos de buffer e o reinicia ao tratar AERR; isso não
+  registra quais flags ocorreram no travamento físico.
 - Notas públicas do Fosi DS2 relatam EEPROM de 32 KiB e endereçamento
   com volta em `0x8000` naquele produto, e recomendam acesso físico para
   recuperação independente; isso não identifica o componente do K11 nem
@@ -75,6 +298,21 @@ fazem parte do histórico e não substituem este estado.
   `sa9312-k11-code-offset5.bin`, sem os cinco bytes iniciais do invólucro,
   tem SHA-256 `42e0fc7403d9d62bea8ea2c75a0c4e81b95ce82fa28e5ce259d50dd429a5fa5e`.
   Não é uma imagem autorizada para gravação.
+- **Evento HID não solicitado (análise inicial):** o descritor HID expõe um
+  endpoint de interrupção de entrada `0x81` (32 bytes, intervalo 4 ms);
+  comandos do host chegam por `SET_REPORT` no controle. No binário 8051, os
+  handlers de `0x11`/`0x12` copiam a requisição para `D140`–`D155`, disparam o
+  I²C ao GD32 e o laço principal (`0x25DC` em diante) só prepara buffer de
+  resposta/`D107`–`D108` quando uma operação pendente termina, empacotando a
+  sequência e o tamanho do pedido. Não identifiquei caminho espontâneo da
+  ponte lendo o GD32 ou enfileirando relatório de entrada sem pedido do host;
+  a busca não é prova de ausência. Como o GD32 é escravo I²C e não fala USB
+  diretamente, um evento não solicitado exigiria um mecanismo da SA9312
+  (IRQ/GPIO do GD32 ou polling periódico) inexistente ou não documentado no
+  que foi analisado, ou alterar a EEPROM da ponte, sem restauração comprovada.
+  No lado do Mac, o callback de input reports já existe; a limitação está na
+  ponte e no GD32. Portanto, é possível em tese no HID, mas não demonstrado
+  nesta firmware; o polling continua necessário.
 - Na análise 8051 dessa imagem, o código configura transações I²C para
   `0xD6`, consistente com o endereço GD32 `0x6B` de 7 bits. Isso não prova
   que o host possa escolher esse endereço nem ler o estado local.

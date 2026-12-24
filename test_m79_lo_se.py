@@ -62,7 +62,7 @@ def thumb_bl(address, target):
     )
 
 
-def make_test_image(*, diagnostic=False, volume_trace=False, absolute=False, absolute_trace=False, fix_po=False, macos_curve=False, remote_output=False, remote_toggle=False, remote_steps=False, readback_prototype=False, readback_direction_experiment=False, readback_guard_experiment=False, readback_nack_experiment=False, remote_absolute_exact=False, hid_only_volume=False):
+def make_test_image(*, diagnostic=False, volume_trace=False, absolute=False, absolute_trace=False, fix_po=False, macos_curve=False, remote_output=False, remote_toggle=False, remote_steps=False, readback_prototype=False, readback_direction_experiment=False, readback_guard_experiment=False, readback_nack_experiment=False, remote_absolute_exact=False, hid_only_volume=False, readback_late_irq_experiment=False):
     if absolute_trace and not absolute:
         raise ValueError("absolute trace requires absolute mode")
     if fix_po and not absolute:
@@ -87,6 +87,8 @@ def make_test_image(*, diagnostic=False, volume_trace=False, absolute=False, abs
         raise ValueError("exact absolute control requires the readback NACK variant")
     if hid_only_volume and not remote_absolute_exact:
         raise ValueError("HID-only volume requires exact absolute control")
+    if readback_late_irq_experiment and not hid_only_volume:
+        raise ValueError("late IRQ experiment requires HID-only volume")
     if sum((diagnostic, volume_trace, absolute)) > 1:
         raise ValueError("diagnostic modes are mutually exclusive")
     original = ROOT / "K11 R2R M79 Firmware" / "k11R2R_app1_m79.bin"
@@ -125,6 +127,8 @@ def make_test_image(*, diagnostic=False, volume_trace=False, absolute=False, abs
             defines += ["--defsym", "REMOTE_ABSOLUTE_EXACT=1"]
         if hid_only_volume:
             defines += ["--defsym", "HID_ONLY_VOLUME=1"]
+        if readback_late_irq_experiment:
+            defines += ["--defsym", "READBACK_LATE_IRQ_EXPERIMENT=1"]
         subprocess.run([
             llvm / "llvm-mc", "-triple=thumbv7em-none-eabi", "-filetype=obj",
             "-I", ROOT, *defines, "-o", obj, ROOT / "m79-lo-se-hooks.s",
@@ -932,6 +936,7 @@ if __name__ == "__main__":
     exports.add_argument("--emit-readback-nack", type=Path)
     exports.add_argument("--emit-exact-volume", type=Path)
     exports.add_argument("--emit-hid-only-volume", type=Path)
+    exports.add_argument("--emit-late-irq", type=Path)
     args, test_args = parser.parse_known_args()
     run = unittest.main(argv=[sys.argv[0], *test_args], exit=False)
     if not run.result.wasSuccessful():
@@ -1044,3 +1049,21 @@ if __name__ == "__main__":
         if not unittest.TextTestRunner(verbosity=2).run(hid_suite).wasSuccessful():
             sys.exit(1)
         export_candidate(args.emit_hid_only_volume, HIDOnlyVolumeTest.image)
+    if args.emit_late_irq is not None:
+        from test_gd32_i2c_error_irq import I2CErrorIRQTest
+        from test_hid_only_late_irq_experiment import (
+            ExperimentalDirectionRegression, ExperimentalGuardRegression,
+            ExperimentalKnobRegression, ExperimentalReceiverRegression,
+            ExperimentalVolumeRegression, LateIRQExperiment,
+        )
+        from test_k11_readback_model import StatusDecoderTest
+        late_suite = unittest.TestSuite(
+            unittest.defaultTestLoader.loadTestsFromTestCase(cls)
+            for cls in (I2CErrorIRQTest, LateIRQExperiment, ExperimentalVolumeRegression,
+                        ExperimentalReceiverRegression, ExperimentalGuardRegression,
+                        ExperimentalDirectionRegression, ExperimentalKnobRegression,
+                        StatusDecoderTest)
+        )
+        if not unittest.TextTestRunner(verbosity=2).run(late_suite).wasSuccessful():
+            sys.exit(1)
+        export_candidate(args.emit_late_irq, LateIRQExperiment.image)

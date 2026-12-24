@@ -59,7 +59,16 @@ rb_error_empty:
     ldr r2, =RB_ACTIVE
     ldrb r3, [r2]
     cmp r3, #0xa7
+.ifdef READBACK_LATE_IRQ_EXPERIMENT
+    beq rb_error_empty_return
+    cmp r3, #0xa8             // event IRQ observed pending error after STOP
     bne rb_error_fatal
+    movs r3, #0
+    strb r3, [r2]             // consume the one-shot marker
+.else
+    bne rb_error_fatal
+.endif
+rb_error_empty_return:
     msr primask, r4
     pop.w {r0-r4, pc}
 

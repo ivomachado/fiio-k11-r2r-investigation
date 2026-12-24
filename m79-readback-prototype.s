@@ -47,6 +47,18 @@ rb_wait_for_stop:
     beq rb_active_check_done
     ldr r2, [r1]
     str r2, [r1]
+.ifdef READBACK_LATE_IRQ_EXPERIMENT
+    // Offline only: preserve evidence of an already-pending I2C1_ER after
+    // consuming AERR+STOP. A later empty error IRQ may then be recognized.
+    ldr r1, =0xe000e204        // NVIC ISPR1, IRQ 34 = bit 2
+    ldr r1, [r1]
+    tst r1, #4
+    beq rb_forget_pending_stop
+    ldr r1, =0x2000b413
+    movs r2, #0xa8
+    strb r2, [r1]
+    b rb_active_check_done
+.endif
 rb_forget_pending_stop:
     movs r2, #0
     strb r2, [r3]
